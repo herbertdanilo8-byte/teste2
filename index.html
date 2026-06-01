@@ -45,13 +45,7 @@ window._fbUpdatePassword = async (senhaAtual, novaSenha) => {
   await updatePassword(user, novaSenha);
 };
 
-// Quando o auth mudar (logout automático, token expirado), mostra login
-onAuthStateChanged(auth, user => {
-  if (!user && document.getElementById('login-screen') === null) {
-    // Sessão expirou — recarrega pra mostrar login novamente
-    location.reload();
-  }
-});
+// onAuthStateChanged é tratado no script principal via window._fbAuth
 </script>
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -3376,10 +3370,15 @@ async function checarSenha() {
 function loadConfigPage() {
   const cfg = DB.config || {};
   if (cfg.nomeLoja) document.getElementById('cfg-nome-loja').value = cfg.nomeLoja;
-  // Pega email direto do usuário autenticado no Firebase
-  const fbUser = window._fbAuth && window._fbAuth.currentUser;
-  const email  = (fbUser && fbUser.email) || cfg.email || '';
-  if (email) document.getElementById('cfg-email').value = email;
+  // Pega email do Firebase — tenta agora e com fallback de 600ms
+  const tryFillEmail = () => {
+    const fbUser = window._fbAuth && window._fbAuth.currentUser;
+    const email  = (fbUser && fbUser.email) || cfg.email || '';
+    const el = document.getElementById('cfg-email');
+    if (el && email) el.value = email;
+  };
+  tryFillEmail();
+  setTimeout(tryFillEmail, 600);
 }
  
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -3565,16 +3564,22 @@ document.addEventListener('DOMContentLoaded', ()=>{
   // Aguarda Firebase Auth carregar antes de verificar login
   // (o módulo Firebase é type="module" e carrega em paralelo)
   let _authChecked = false;
+  let _wasLoggedIn = false;
   function _waitFirebaseAndLogin() {
     if (window._fbAuth) {
       if (!_authChecked) {
         _authChecked = true;
-        // onAuthStateChanged já cuida: se não logado → mostra login
         window._fbAuth.onAuthStateChanged(user => {
           if (!user) {
-            if (!document.getElementById('login-screen')) verificarSenhaAcesso();
+            if (!document.getElementById('login-screen')) {
+              if (!_wasLoggedIn) {
+                verificarSenhaAcesso();
+              } else {
+                location.reload();
+              }
+            }
           } else {
-            // Usuário já autenticado — remove tela de login se existir
+            _wasLoggedIn = true;
             const ls = document.getElementById('login-screen');
             if (ls) ls.remove();
           }
