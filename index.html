@@ -15,6 +15,7 @@ import { getAuth, signInWithEmailAndPassword,
          updateEmail, updatePassword,
          reauthenticateWithCredential,
          EmailAuthProvider, onAuthStateChanged }  from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import { getFirestore, doc, getDoc, setDoc }      from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey:            "AIzaSyCh6QFGHLNgb4EPlnoUXLc4kAr3zQNIXKQ",
@@ -28,6 +29,7 @@ const firebaseConfig = {
 
 const app  = initializeApp(firebaseConfig);
 const auth = getAuth(app);
+const db   = getFirestore(app);
 
 // Expõe para o código global (script principal é não-module)
 window._fbAuth   = auth;
@@ -43,6 +45,19 @@ window._fbUpdatePassword = async (senhaAtual, novaSenha) => {
   const cred = EmailAuthProvider.credential(user.email, senhaAtual);
   await reauthenticateWithCredential(user, cred);
   await updatePassword(user, novaSenha);
+};
+
+// Firestore: salva e carrega dados do usuário logado
+window._fbSaveDB = async (uid, data) => {
+  await setDoc(doc(db, 'usuarios', uid), { db: JSON.stringify(data) });
+};
+window._fbLoadDB = async (uid) => {
+  const snap = await getDoc(doc(db, 'usuarios', uid));
+  if (snap.exists()) {
+    const raw = snap.data().db;
+    return raw ? JSON.parse(raw) : null;
+  }
+  return null;
 };
 
 // onAuthStateChanged é tratado no script principal via window._fbAuth
@@ -1800,11 +1815,16 @@ const CAT_DESPESAS_DEFAULT = [
 ];
  
 const DB_KEY = 'fincasa_db';
- 
+
+// ── Firestore sync ──────────────────────────────────────
 function saveDB() {
   localStorage.setItem(DB_KEY, JSON.stringify(DB));
+  const user = window._fbAuth && window._fbAuth.currentUser;
+  if (user && window._fbSaveDB) {
+    window._fbSaveDB(user.uid, DB).catch(e => console.warn('Firestore save:', e));
+  }
 }
- 
+
 function loadDB() {
   const raw = localStorage.getItem(DB_KEY);
   if(raw) {
@@ -1816,14 +1836,32 @@ function loadDB() {
   }
   return false;
 }
- 
+
 function initDB() {
-  const loaded = loadDB();
-  if(!loaded) {
+  loadDB();
+  if (!DB.categorias.length) {
     CAT_DESPESAS_DEFAULT.forEach(c => {
       DB.categorias.push({...c, id:++DB.nextId});
     });
     saveDB();
+  }
+}
+
+async function syncFromFirestore(uid) {
+  if (!window._fbLoadDB) return;
+  try {
+    const remoto = await window._fbLoadDB(uid);
+    if (remoto) {
+      Object.assign(DB, remoto);
+      localStorage.setItem(DB_KEY, JSON.stringify(DB));
+      popularFinCatSelect();
+      renderCasa();
+      renderCartoes();
+      renderProdutos();
+      renderFinanceiro();
+    }
+  } catch(e) {
+    console.warn('Firestore load:', e);
   }
 }
  
@@ -3582,6 +3620,8 @@ document.addEventListener('DOMContentLoaded', ()=>{
             _wasLoggedIn = true;
             const ls = document.getElementById('login-screen');
             if (ls) ls.remove();
+            // Sincroniza dados do Firestore após login
+            syncFromFirestore(user.uid);
           }
         });
       }
