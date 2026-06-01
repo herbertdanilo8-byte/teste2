@@ -15,7 +15,7 @@ import { getAuth, signInWithEmailAndPassword,
          updateEmail, updatePassword,
          reauthenticateWithCredential,
          EmailAuthProvider, onAuthStateChanged }  from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import { getFirestore, doc, getDoc, setDoc }      from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import { getFirestore, doc, setDoc, onSnapshot }  from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey:            "AIzaSyCh6QFGHLNgb4EPlnoUXLc4kAr3zQNIXKQ",
@@ -51,13 +51,15 @@ window._fbUpdatePassword = async (senhaAtual, novaSenha) => {
 window._fbSaveDB = async (uid, data) => {
   await setDoc(doc(db, 'usuarios', uid), { db: JSON.stringify(data) });
 };
-window._fbLoadDB = async (uid) => {
-  const snap = await getDoc(doc(db, 'usuarios', uid));
-  if (snap.exists()) {
-    const raw = snap.data().db;
-    return raw ? JSON.parse(raw) : null;
-  }
-  return null;
+
+// Escuta em tempo real — chama o callback sempre que o Firestore mudar
+window._fbListen = (uid, callback) => {
+  return onSnapshot(doc(db, 'usuarios', uid), (snap) => {
+    if (snap.exists()) {
+      const raw = snap.data().db;
+      if (raw) callback(JSON.parse(raw));
+    }
+  }, (err) => console.warn('Firestore listen:', err));
 };
 
 // onAuthStateChanged é tratado no script principal via window._fbAuth
@@ -1847,22 +1849,29 @@ function initDB() {
   }
 }
 
-async function syncFromFirestore(uid) {
-  if (!window._fbLoadDB) return;
-  try {
-    const remoto = await window._fbLoadDB(uid);
-    if (remoto) {
-      Object.assign(DB, remoto);
-      localStorage.setItem(DB_KEY, JSON.stringify(DB));
-      popularFinCatSelect();
-      renderCasa();
-      renderCartoes();
-      renderProdutos();
-      renderFinanceiro();
-    }
-  } catch(e) {
-    console.warn('Firestore load:', e);
-  }
+let _firestoreUnsub = null; // guarda o listener para poder cancelar
+
+function syncFromFirestore(uid) {
+  if (!window._fbListen) return;
+  // Cancela listener anterior se existir
+  if (_firestoreUnsub) { _firestoreUnsub(); _firestoreUnsub = null; }
+
+  let _primeiraVez = true;
+  _firestoreUnsub = window._fbListen(uid, (remoto) => {
+    // Ignora se os dados vieram de um saveDB local (evita loop)
+    const localStr = localStorage.getItem(DB_KEY);
+    const remotoStr = JSON.stringify(remoto);
+    if (localStr === remotoStr && !_primeiraVez) return;
+    _primeiraVez = false;
+
+    Object.assign(DB, remoto);
+    localStorage.setItem(DB_KEY, remotoStr);
+    popularFinCatSelect();
+    renderCasa();
+    renderCartoes();
+    renderProdutos();
+    renderFinanceiro();
+  });
 }
  
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
